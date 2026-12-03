@@ -95,28 +95,58 @@ npx wrangler secret put TELEGRAM_CHAT_ID
 
 ## 5. App da Meta (Instagram e Facebook, grátis)
 
-1. Acesse https://developers.facebook.com e crie um **App**:
-   - tipo **Empresa** / Business;
-   - vincule ao Gerenciador de Negócios da Impulse.
-2. Adicione os produtos **Login do Facebook** e **Instagram** (API do Instagram com Login do Facebook).
-3. Em **Login do Facebook → Configurações**, adicione em *URIs de redirecionamento do OAuth válidos*:
+Dá para conectar de dois jeitos, e você pode usar os dois:
+
+| Jeito | Quando usar | O que publica |
+|---|---|---|
+| **Login do Instagram** | Você tem o e-mail e a senha do Instagram do cliente | Instagram |
+| **Páginas do Facebook** | Seu Facebook é administrador da Página do cliente (direto ou pelo Gerenciador de Negócios) | Facebook, e também o Instagram ligado à Página |
+
+A plataforma **nunca guarda senhas**. O login é feito na página oficial do Instagram ou do Facebook, que devolve só uma permissão de publicação. A permissão do Instagram dura 60 dias e é **renovada sozinha** pelo despertador.
+
+### 5.1 Criar o app
+
+1. Acesse https://developers.facebook.com → **Meus Apps** → **Criar app**.
+2. Escolha os casos de uso:
+   - **Gerenciar mensagens e conteúdo no Instagram** (*Instagram API*);
+   - **Gerenciar tudo na sua Página**, se for usar o Facebook.
+3. Ligue o app ao portfólio empresarial da Impulse.
+
+### 5.2 Login do Instagram
+
+1. No caso de uso do Instagram, abra **Configuração da API com login do Instagram**.
+2. Copie o **ID do app do Instagram** e a **Chave secreta do app do Instagram**. Eles são diferentes do ID do app da Meta.
+3. Em **Configurar login empresarial do Instagram**, coloque como URL de redirecionamento:
 
 ```
-https://impulse-despertador.SEU-USUARIO.workers.dev/oauth/meta/callback
+https://impulse-despertador.gutinhostreit.workers.dev/oauth/instagram/callback
 ```
 
-4. Em **Configurações → Básico**, copie o **ID do App** e a **Chave Secreta** e cadastre:
+4. Com o app em **modo de desenvolvimento**, cada Instagram de cliente precisa ser **testador** do app:
+   - Em **Funções do app → Funções → Testadores do Instagram**, adicione o @ da conta.
+   - Entre no Instagram do cliente e aceite o convite em **Configurações → Apps e sites → Convites de testador**. No computador, use https://www.instagram.com/accounts/manage_access/.
+
+### 5.3 Cadastrar no despertador
+
+Crie de novo o `worker\secrets.json`, agora só com:
 
 ```
-npx wrangler secret put META_APP_ID
-npx wrangler secret put META_APP_SECRET
+{
+  "INSTAGRAM_APP_ID": "...",
+  "INSTAGRAM_APP_SECRET": "...",
+  "META_APP_ID": "...",
+  "META_APP_SECRET": "..."
+}
 ```
 
-5. Deixe o app em **modo de desenvolvimento**. Como você é administrador do app e das páginas, ele funciona sem a análise da Meta.
+Os dois `META_*` ficam no **Painel → Configurações do app → Básico**. Depois rode:
 
-**Conferir as contas dos clientes:**
-- cada Instagram precisa ser **conta Profissional** (Empresa ou Criador) e estar **ligado à Página do Facebook** do cliente;
-- você precisa ter acesso a essa Página (pelo Gerenciador de Negócios ou como administrador da Página).
+```
+npx wrangler secret bulk secrets.json
+del secrets.json
+```
+
+**Conferir as contas:** cada Instagram precisa ser **conta Profissional** (Empresa ou Criador).
 
 ---
 
@@ -132,7 +162,7 @@ WORKER_SECRET=(o mesmo ADMIN_SECRET do passo 4)
 ```
 
 2. Dê dois cliques em **`iniciar.bat`**. A plataforma abre no navegador em http://localhost:3000.
-3. Abra um cliente e clique em **Conectar / atualizar contas da Meta**. Faça login e autorize **todas** as páginas.
+3. Abra um cliente e clique em **Conectar Instagram (login da conta)**. Na página do Instagram, entre com o login do cliente e autorize. Repita para cada cliente. Se o seu Facebook administra Páginas, use também **Conectar Páginas do Facebook**.
 4. Em **Redes do cliente**, clique em **Gerenciar** e marque as contas daquele cliente.
 5. Clique em **Enviar alerta de teste no Telegram** para conferir se o alerta chega.
 

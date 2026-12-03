@@ -195,7 +195,9 @@ export function ClientCalendar({ posts, boardId }: { posts: Post[]; boardId: str
       {workerReady && !editing && clientAccounts.length === 0 && <p className="text-xs">Nenhuma conta ligada. Clique em <b>Gerenciar</b> e marque as contas deste cliente.</p>}
       {workerReady && (
         <div className="space-y-2 pt-2">
-          <a href="/api/connect/meta" target="_blank" className="block text-center text-sm rounded bg-[#1877F2] hover:brightness-110 text-white py-2">Conectar / atualizar contas da Meta</a>
+          <a href="/api/connect/instagram" target="_blank" className="block text-center text-sm rounded bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] hover:brightness-110 text-white py-2">Conectar Instagram (login da conta)</a>
+          <a href="/api/connect/meta" target="_blank" className="block text-center text-sm rounded bg-[#1877F2] hover:brightness-110 text-white py-2">Conectar Páginas do Facebook</a>
+          <p className="text-xs">Depois de conectar, clique em <b>Gerenciar</b> e marque as contas deste cliente. Atualize a página se a conta nova não aparecer.</p>
           <button onClick={async () => { const r = await fetch("/api/test-alert", { method: "POST" }); setNotice(r.ok ? null : "Falha ao enviar alerta de teste"); }} className="w-full text-xs rounded bg-white/10 hover:bg-white/20 py-1.5">Enviar alerta de teste no Telegram</button>
         </div>
       )}

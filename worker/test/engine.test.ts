@@ -10,14 +10,14 @@ type Handler = (method: string, url: URL, body: URLSearchParams) => unknown;
 
 function setup(handler: Handler) {
   const db = makeD1();
-  const calls: { method: string; path: string; body: URLSearchParams }[] = [];
+  const calls: { method: string; path: string; host: string; body: URLSearchParams }[] = [];
   const alerts: string[] = [];
   const trello: string[] = [];
   const fetcher = (async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     const method = init?.method ?? "GET";
     const body = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams();
-    calls.push({ method, path: url.pathname.replace(/^\/v\d+\.\d+\//, ""), body });
+    calls.push({ method, path: url.pathname.replace(/^\/v\d+\.\d+\//, ""), host: url.hostname, body });
     const out = handler(method, url, body);
     if (out instanceof Error) throw out;
     if (out && typeof out === "object" && "__status" in out) {
@@ -111,6 +111,17 @@ describe("Instagram", () => {
     expect(calls.filter((c) => c.path.endsWith("media_publish"))).toHaveLength(1);
   });
 
+  it("conta do Login do Instagram publica pelo graph.instagram.com", async () => {
+    const { db, deps, calls } = setup(ig);
+    await seed(db, "instagram");
+    await db.prepare("UPDATE accounts SET api = 'instagram'").run();
+    await tick(deps, T - 30 * MIN);
+    await tick(deps, T - 29 * MIN);
+    await tick(deps, T);
+    expect((await target(db))!.status).toBe("publicado");
+    expect(new Set(calls.map((c) => c.host))).toEqual(new Set(["graph.instagram.com"]));
+  });
+
   it("carrossel cria os itens e o container pai", async () => {
     const { db, deps, calls } = setup(ig);
     await seed(db, "instagram", "carrossel", [{ key: "1.jpg", kind: "image" }, { key: "2.jpg", kind: "image" }]);
@@ -171,6 +182,18 @@ describe("Facebook", () => {
     await tick(deps, T);
     expect((await target(db))!).toMatchObject({ status: "publicado", permalink: "https://www.facebook.com/reel/V1" });
     expect(calls.map((c) => c.path)).toEqual(["PAGE1/video_reels", "/video-upload/v23.0/V1", "PAGE1/video_reels"]);
+  });
+});
+
+describe("renovação", () => {
+  it("renova a permissão do Login do Instagram perto de vencer", async () => {
+    const { db, deps } = setup(() => ({ user_id: "IG1" }));
+    await seed(db, "instagram");
+    await db.prepare("UPDATE accounts SET api = 'instagram', token_expires_at = ?1").bind(T + 5 * 24 * 60 * MIN).run();
+    deps.refreshInstagram = async () => ({ token: "novo", expiresIn: 5184000 });
+    await daily(deps, T);
+    const a = await db.prepare("SELECT access_token, status FROM accounts").first<{ access_token: string; status: string }>();
+    expect(a).toEqual({ access_token: "novo", status: "ok" });
   });
 });
 

@@ -8,6 +8,8 @@ export interface Deps {
   notify(text: string): Promise<void>;
   trelloComplete(cardId: string, comment: string): Promise<void>;
   deleteMedia(keys: string[]): Promise<void>;
+  /** Renova a permissão de 60 dias das contas do Login do Instagram */
+  refreshInstagram?(token: string): Promise<{ token: string; expiresIn: number }>;
 }
 
 /** Instagram começa a processar o vídeo 1h antes, para publicar no minuto certo. */
@@ -36,13 +38,14 @@ interface Row {
   external_id: string;
   access_token: string;
   account_name: string;
+  api: "facebook" | "instagram";
 }
 
 export async function tick(d: Deps, now = Date.now()): Promise<void> {
   const { results } = await d.db
     .prepare(
       `SELECT t.*, p.scheduled_at, p.format, p.caption, p.media, p.cover_key, p.title,
-              a.external_id, a.access_token, a.name AS account_name
+              a.external_id, a.access_token, a.name AS account_name, a.api
          FROM targets t JOIN posts p ON p.id = t.post_id JOIN accounts a ON a.id = t.account_id
         WHERE t.status IN ('agendado','preparando','pronto','publicando')
           AND t.next_attempt_at <= ?1 AND p.scheduled_at - ?2 <= ?1
@@ -88,6 +91,7 @@ async function buildInput(d: Deps, row: Row): Promise<PublishInput> {
     coverUrl: row.cover_key ? await d.signUrl(row.cover_key) : undefined,
     externalId: row.external_id,
     token: row.access_token,
+    api: row.api,
   };
 }
 
@@ -226,10 +230,22 @@ async function watchdog(d: Deps, now: number) {
 
 /** Checagem diária: logins das contas e limpeza dos arquivos já publicados. */
 export async function daily(d: Deps, now = Date.now()) {
-  const { results: accounts } = await d.db.prepare("SELECT id, network, external_id, name, access_token FROM accounts").all<{ id: string; network: string; external_id: string; name: string; access_token: string }>();
+  const { results: accounts } = await d.db
+    .prepare("SELECT id, network, external_id, name, access_token, api, token_expires_at FROM accounts")
+    .all<{ id: string; network: string; external_id: string; name: string; access_token: string; api: string; token_expires_at: number | null }>();
   for (const a of accounts) {
     try {
-      await d.graph.call("GET", a.external_id, a.access_token, { fields: "id" });
+      if (a.api === "instagram") {
+        // Login do Instagram: a permissão dura 60 dias e é renovada automaticamente.
+        if (d.refreshInstagram && a.token_expires_at && a.token_expires_at - now < 20 * 24 * 60 * 60 * 1000) {
+          const r = await d.refreshInstagram(a.access_token);
+          await d.db.prepare("UPDATE accounts SET access_token = ?1, token_expires_at = ?2 WHERE id = ?3").bind(r.token, now + r.expiresIn * 1000, a.id).run();
+          a.access_token = r.token;
+        }
+        await d.graph.forHost("graph.instagram.com").call("GET", "me", a.access_token, { fields: "user_id" });
+      } else {
+        await d.graph.call("GET", a.external_id, a.access_token, { fields: "id" });
+      }
       await d.db.prepare("UPDATE accounts SET status = 'ok', last_error = NULL WHERE id = ?1").bind(a.id).run();
     } catch (e) {
       const err = e as MetaError;

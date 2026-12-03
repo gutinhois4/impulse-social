@@ -11,6 +11,8 @@ export interface Env {
   META_APP_ID: string;
   META_CONFIG_ID?: string;
   META_APP_SECRET: string;
+  INSTAGRAM_APP_ID?: string;
+  INSTAGRAM_APP_SECRET?: string;
   R2_ACCOUNT_ID: string;
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
@@ -67,6 +69,13 @@ function deps(env: Env): Deps {
       if (!r1.ok) throw new Error(`Trello ${r1.status}`);
       await fetch(`https://api.trello.com/1/cards/${cardId}/actions/comments?${auth}&text=${encodeURIComponent(comment)}`, { method: "POST" });
     },
+    async refreshInstagram(token) {
+      const r: { access_token?: string; expires_in?: number; error?: { message: string } } = await (
+        await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`)
+      ).json();
+      if (!r.access_token) throw new Error(r.error?.message ?? "Falha ao renovar a permissão do Instagram");
+      return { token: r.access_token, expiresIn: r.expires_in ?? 5184000 };
+    },
     async deleteMedia(keys) {
       if (keys.length) await env.MEDIA.delete(keys);
     },
@@ -101,6 +110,81 @@ function safeEqual(a: string, b: string) {
 }
 
 // ------------------------------------------------------------------- OAuth Meta
+
+async function validStartLink(env: Env, url: URL) {
+  const [lts, lsig] = (url.searchParams.get("t") ?? "").split(".");
+  return Boolean(lts && lsig && safeEqual(lsig, await hmac(env.ADMIN_SECRET, `start:${lts}`)) && Date.now() - Number(lts) <= 10 * 60 * 1000);
+}
+
+async function newState(env: Env) {
+  const ts = String(Date.now());
+  return `${ts}.${await hmac(env.ADMIN_SECRET, ts)}`;
+}
+
+async function validState(env: Env, url: URL) {
+  const [ts, sig] = (url.searchParams.get("state") ?? "").split(".");
+  return Boolean(ts && sig && safeEqual(sig, await hmac(env.ADMIN_SECRET, ts)) && Date.now() - Number(ts) <= 15 * 60 * 1000);
+}
+
+// ------------------------------------------------- Login do Instagram (sem Página do Facebook)
+
+const IG_SCOPES = "instagram_business_basic,instagram_business_content_publish";
+
+async function instagramStart(env: Env, url: URL) {
+  if (!env.INSTAGRAM_APP_ID || !env.INSTAGRAM_APP_SECRET)
+    return html("<h2>Login do Instagram ainda não configurado</h2><p>Cadastre INSTAGRAM_APP_ID e INSTAGRAM_APP_SECRET no despertador.</p>", 500);
+  if (!(await validStartLink(env, url))) return html("<h2>Link inválido ou expirado. Clique em conectar de novo na plataforma.</h2>", 403);
+  const auth = new URL("https://www.instagram.com/oauth/authorize");
+  auth.searchParams.set("client_id", env.INSTAGRAM_APP_ID);
+  auth.searchParams.set("redirect_uri", `${url.origin}/oauth/instagram/callback`);
+  auth.searchParams.set("response_type", "code");
+  auth.searchParams.set("scope", IG_SCOPES);
+  auth.searchParams.set("state", await newState(env));
+  auth.searchParams.set("force_reauth", "true"); // sempre pede login: dá para conectar um cliente depois do outro
+  return Response.redirect(auth.toString(), 302);
+}
+
+async function instagramCallback(env: Env, url: URL) {
+  if (!(await validState(env, url))) return html("<h2>Link expirado. Volte à plataforma e clique em conectar de novo.</h2>", 400);
+  const code = url.searchParams.get("code");
+  if (!code) return html(`<h2>Conexão cancelada</h2><p>${esc(url.searchParams.get("error_description") ?? "")}</p>`, 400);
+
+  const form = new URLSearchParams({
+    client_id: env.INSTAGRAM_APP_ID!,
+    client_secret: env.INSTAGRAM_APP_SECRET!,
+    grant_type: "authorization_code",
+    redirect_uri: `${url.origin}/oauth/instagram/callback`,
+    code: code.replace(/#_$/, ""),
+  });
+  type ShortRes = { access_token?: string; data?: { access_token: string }[]; error_message?: string; error?: { message: string } };
+  const shortRes: ShortRes = await (await fetch("https://api.instagram.com/oauth/access_token", { method: "POST", body: form })).json();
+  const short = shortRes.access_token ?? shortRes.data?.[0]?.access_token;
+  if (!short) return html(`<h2>Erro ao conectar</h2><p>${esc(shortRes.error_message ?? shortRes.error?.message ?? "")}</p>`, 400);
+
+  const long: { access_token?: string; expires_in?: number } = await (
+    await fetch(`https://graph.instagram.com/access_token?${new URLSearchParams({ grant_type: "ig_exchange_token", client_secret: env.INSTAGRAM_APP_SECRET!, access_token: short })}`)
+  ).json();
+  const token = long.access_token ?? short;
+  const expiresAt = Date.now() + (long.expires_in ?? 3600) * 1000;
+
+  const me: { user_id?: string; id?: string; username?: string; name?: string; profile_picture_url?: string; account_type?: string; error?: { message: string } } = await (
+    await fetch(`https://graph.instagram.com/${env.GRAPH_VERSION}/me?${new URLSearchParams({ fields: "user_id,username,name,profile_picture_url,account_type", access_token: token })}`)
+  ).json();
+  const igId = me.user_id ?? me.id;
+  if (!igId) return html(`<h2>Erro ao ler a conta</h2><p>${esc(me.error?.message ?? "")}</p>`, 400);
+
+  await env.DB.prepare(
+    `INSERT INTO accounts (id, network, external_id, name, username, picture, access_token, api, token_expires_at, status, last_error, updated_at)
+     VALUES (?1, 'instagram', ?2, ?3, ?4, ?5, ?6, 'instagram', ?7, 'ok', NULL, ?8)
+     ON CONFLICT(id) DO UPDATE SET external_id = excluded.external_id, name = excluded.name, username = excluded.username,
+       picture = excluded.picture, access_token = excluded.access_token, api = 'instagram', token_expires_at = excluded.token_expires_at,
+       status = 'ok', last_error = NULL, updated_at = excluded.updated_at`,
+  ).bind(`instagram:${igId}`, igId, me.name || me.username || igId, me.username ?? null, me.profile_picture_url ?? null, token, expiresAt, Date.now()).run();
+
+  return html(`<h2>✅ Instagram @${esc(me.username ?? igId)} conectado</h2>
+<p>Agora volte à plataforma, clique em <b>Gerenciar</b> no cliente certo e marque esta conta.</p>
+<p>Para conectar o próximo cliente, clique de novo em <b>Conectar Instagram</b> na plataforma: o Instagram vai pedir o login da outra conta.</p>`);
+}
 
 async function metaStart(env: Env, url: URL) {
   if (!env.META_APP_ID || !env.META_APP_SECRET)
@@ -150,7 +234,7 @@ async function metaCallback(env: Env, url: URL) {
     `INSERT INTO accounts (id, network, external_id, name, username, picture, access_token, status, last_error, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ok', NULL, ?8)
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture,
-       access_token = excluded.access_token, status = 'ok', last_error = NULL, updated_at = excluded.updated_at`,
+       access_token = excluded.access_token, api = 'facebook', token_expires_at = NULL, status = 'ok', last_error = NULL, updated_at = excluded.updated_at`,
   );
   const stmts: D1PreparedStatement[] = [];
   const lines: string[] = [];
@@ -288,7 +372,8 @@ async function api(env: Env, req: Request, url: URL): Promise<Response> {
   }
   if (req.method === "POST" && path === "/oauth-link") {
     const ts = String(Date.now());
-    return json({ url: `${url.origin}/oauth/meta/start?t=${ts}.${await hmac(env.ADMIN_SECRET, `start:${ts}`)}` });
+    const kind = url.searchParams.get("kind") === "instagram" ? "instagram" : "meta";
+    return json({ url: `${url.origin}/oauth/${kind}/start?t=${ts}.${await hmac(env.ADMIN_SECRET, `start:${ts}`)}` });
   }
   if (req.method === "POST" && path === "/test-alert") {
     await notify(env, "🔔 Teste de alerta da Impulse Social: está funcionando!");
@@ -304,6 +389,8 @@ export default {
       if (url.pathname === "/health") return json({ ok: true, time: new Date().toISOString() });
       if (url.pathname === "/oauth/meta/start") return metaStart(env, url);
       if (url.pathname === "/oauth/meta/callback") return metaCallback(env, url);
+      if (url.pathname === "/oauth/instagram/start") return instagramStart(env, url);
+      if (url.pathname === "/oauth/instagram/callback") return instagramCallback(env, url);
       if (url.pathname.startsWith("/api/")) return await api(env, req, url);
       return html("<h2>Impulse Social — despertador</h2><p>Funcionando.</p>");
     } catch (e) {

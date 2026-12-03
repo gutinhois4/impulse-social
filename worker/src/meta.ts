@@ -14,6 +14,8 @@ export interface PublishInput {
   coverUrl?: string;
   externalId: string; // page id ou ig user id
   token: string;
+  /** "instagram" = conta conectada pelo Login do Instagram (graph.instagram.com) */
+  api?: "facebook" | "instagram";
 }
 
 /** Estado salvo entre execuções (containers do Instagram em processamento). */
@@ -30,10 +32,18 @@ export class MetaError extends Error {
 const TRANSIENT_CODES = new Set([1, 2, 4, 17, 32, 341, 368, 613, 9004, 2207001, 2207003, 2207020]);
 
 export class Graph {
-  constructor(private version: string, private fetcher: typeof fetch = fetch) {}
+  constructor(private version: string, private fetcher: typeof fetch = fetch, private host = "graph.facebook.com") {}
+
+  forHost(host: string): Graph {
+    return new Graph(this.version, this.fetcher, host);
+  }
+
+  get apiHost() {
+    return this.host;
+  }
 
   async call<T = Record<string, unknown>>(method: "GET" | "POST", path: string, token: string, params: Record<string, string> = {}): Promise<T> {
-    const url = new URL(`https://graph.facebook.com/${this.version}/${path.replace(/^\//, "")}`);
+    const url = new URL(`https://${this.host}/${this.version}/${path.replace(/^\//, "")}`);
     let body: URLSearchParams | undefined;
     if (method === "GET") {
       for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -85,7 +95,10 @@ async function parseGraph<T>(res: Response): Promise<T> {
  * Cria o container no Instagram (com antecedência) e acompanha o processamento.
  * Retorna true quando está pronto para publicar.
  */
-export async function igPrepare(g: Graph, input: PublishInput, state: IgState): Promise<boolean> {
+const igGraph = (g: Graph, input: PublishInput) => (input.api === "instagram" ? g.forHost("graph.instagram.com") : g);
+
+export async function igPrepare(g0: Graph, input: PublishInput, state: IgState): Promise<boolean> {
+  const g = igGraph(g0, input);
   const { externalId: ig, token, media, caption, format } = input;
 
   if (!state.container) {
@@ -120,7 +133,8 @@ export async function igPrepare(g: Graph, input: PublishInput, state: IgState): 
   return false; // IN_PROGRESS
 }
 
-export async function igPublish(g: Graph, input: PublishInput, state: IgState): Promise<{ id: string; permalink?: string }> {
+export async function igPublish(g0: Graph, input: PublishInput, state: IgState): Promise<{ id: string; permalink?: string }> {
+  const g = igGraph(g0, input);
   if (!state.container) throw new MetaError("Container não preparado", true);
   const { id } = await g.call<{ id: string }>("POST", `${input.externalId}/media_publish`, input.token, { creation_id: state.container });
   let permalink: string | undefined;
@@ -133,7 +147,8 @@ export async function igPublish(g: Graph, input: PublishInput, state: IgState): 
 }
 
 /** Depois de uma falha ambígua: o container já foi publicado? */
-export async function igAlreadyPublished(g: Graph, input: PublishInput, state: IgState): Promise<boolean> {
+export async function igAlreadyPublished(g0: Graph, input: PublishInput, state: IgState): Promise<boolean> {
+  const g = igGraph(g0, input);
   if (!state.container) return false;
   const st = await g.call<{ status_code: string }>("GET", state.container, input.token, { fields: "status_code" });
   return st.status_code === "PUBLISHED";

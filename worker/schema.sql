@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   username TEXT,
   picture TEXT,
   access_token TEXT NOT NULL,
+  api TEXT NOT NULL DEFAULT 'facebook', -- facebook = via Página; instagram = Login do Instagram
+  token_expires_at INTEGER,
   status TEXT NOT NULL DEFAULT 'ok', -- ok | erro
   last_error TEXT,
   updated_at INTEGER NOT NULL
