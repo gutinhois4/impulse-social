@@ -224,9 +224,41 @@ async function metaCallback(env: Env, url: URL) {
   let next: string | undefined = `${g}/me/accounts?${new URLSearchParams({ fields: "id,name,access_token,picture{url},instagram_business_account{id,username,profile_picture_url}", limit: "100", access_token: userToken })}`;
   while (next) {
     const r: { data?: Page[]; paging?: { next?: string }; error?: { message: string } } = await (await fetch(next)).json();
-    if (r.error) return html(`<h2>Erro ao listar páginas</h2><p>${esc(r.error.message)}</p>`, 400);
+    if (r.error) break; // tokens de sistema (login unificado) podem não listar páginas: seguimos pelo debug_token
     pages.push(...(r.data ?? []));
     next = r.paging?.next;
+  }
+
+  // Login unificado / Login do Facebook para Empresas: os ativos autorizados vêm nos "granular_scopes" do token.
+  const extraIg: { id: string; username?: string; name?: string; profile_picture_url?: string }[] = [];
+  try {
+    const dbg: { data?: { granular_scopes?: { scope: string; target_ids?: string[] }[] } } = await (
+      await fetch(`${g}/debug_token?${new URLSearchParams({ input_token: userToken, access_token: `${env.META_APP_ID}|${env.META_APP_SECRET}` })}`)
+    ).json();
+    const scopes = dbg.data?.granular_scopes ?? [];
+    const known = new Set(pages.flatMap((p) => [p.id, p.instagram_business_account?.id].filter(Boolean) as string[]));
+    const igIds = new Set(scopes.filter((x) => x.scope.startsWith("instagram_")).flatMap((x) => x.target_ids ?? []));
+    const pageIds = new Set(scopes.filter((x) => x.scope.startsWith("pages_")).flatMap((x) => x.target_ids ?? []));
+    for (const id of pageIds) {
+      if (known.has(id)) continue;
+      const pg: Page & { error?: unknown } = await (
+        await fetch(`${g}/${id}?${new URLSearchParams({ fields: "id,name,access_token,picture{url},instagram_business_account{id,username,profile_picture_url}", access_token: userToken })}`)
+      ).json();
+      if (pg.id && !pg.error) {
+        pages.push({ ...pg, access_token: pg.access_token ?? userToken });
+        known.add(pg.id);
+        if (pg.instagram_business_account) known.add(pg.instagram_business_account.id);
+      }
+    }
+    for (const id of igIds) {
+      if (known.has(id)) continue;
+      const ig: { id?: string; username?: string; name?: string; profile_picture_url?: string } = await (
+        await fetch(`${g}/${id}?${new URLSearchParams({ fields: "id,username,name,profile_picture_url", access_token: userToken })}`)
+      ).json();
+      if (ig.id) extraIg.push({ ...ig, id: ig.id });
+    }
+  } catch {
+    /* sem debug_token: ficamos só com as páginas */
   }
 
   const now = Date.now();
@@ -244,8 +276,14 @@ async function metaCallback(env: Env, url: URL) {
     if (ig) stmts.push(upsert.bind(`instagram:${ig.id}`, "instagram", ig.id, p.name, ig.username ?? null, ig.profile_picture_url ?? null, p.access_token, now));
     lines.push(`<li>${esc(p.name)} — Facebook${ig ? ` + Instagram @${esc(ig.username ?? ig.id)}` : " (sem Instagram profissional ligado)"}</li>`);
   }
+  for (const ig of extraIg) {
+    stmts.push(upsert.bind(`instagram:${ig.id}`, "instagram", ig.id, ig.name || ig.username || ig.id, ig.username ?? null, ig.profile_picture_url ?? null, userToken, now));
+    lines.push(`<li>Instagram @${esc(ig.username ?? ig.id)}</li>`);
+  }
   if (stmts.length) await env.DB.batch(stmts);
-  return html(`<h2>✅ ${pages.length} página(s) conectada(s)</h2><ul>${lines.join("")}</ul><p>Pode fechar esta aba e voltar à plataforma.</p>`);
+  if (!lines.length)
+    return html(`<h2>Nenhuma conta encontrada</h2><p>O login funcionou, mas nenhuma Página ou Instagram foi autorizado. Clique em conectar de novo e, na tela da Meta, marque as contas dos clientes.</p>`, 400);
+  return html(`<h2>✅ ${lines.length} conta(s) conectada(s)</h2><ul>${lines.join("")}</ul><p>Pode fechar esta aba e voltar à plataforma.</p>`);
 }
 
 // ---------------------------------------------------------------------- API
