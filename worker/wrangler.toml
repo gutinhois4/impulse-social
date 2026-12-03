@@ -9,7 +9,7 @@ crons = ["* * * * *", "0 11 * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "impulse-social"
-database_id = "COLOQUE_AQUI_O_ID_DO_D1"
+database_id = "8645063c-3f5c-40a7-9d6d-98304d7c9f3c"
 
 [[r2_buckets]]
 binding = "MEDIA"
