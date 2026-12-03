@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { ClientCalendar } from "@/components/ClientCalendar";
 import { clientBackground } from "@/components/ClientTile";
 import { getClient, listPosts } from "@/lib/trello/client";
-import { NETWORKS } from "@/lib/networks";
 
 export const dynamic = "force-dynamic";
 
@@ -31,20 +30,8 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 py-6 grid gap-6 lg:grid-cols-[1fr_260px]">
-        <ClientCalendar posts={posts} />
-
-        <aside className="space-y-3">
-          <h2 className="font-semibold text-white">Redes do cliente</h2>
-          {NETWORKS.map((n) => (
-            <div key={n.id} className="flex items-center gap-2 rounded bg-[#22272b] px-3 py-2 text-sm">
-              <span className="size-2.5 rounded-full" style={{ background: n.color }} />
-              <span className="text-white">{n.label}</span>
-              <span className="ml-auto text-xs">Não conectada</span>
-            </div>
-          ))}
-          <p className="text-xs">A conexão das contas entra na Fase 2.</p>
-        </aside>
+      <div className="mx-auto max-w-7xl px-4 py-6">
+        <ClientCalendar posts={posts} boardId={client.id} />
       </div>
     </main>
   );

@@ -1,0 +1,23 @@
+name = "impulse-despertador"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# Roda a cada minuto (publicação) e todo dia 08:00 de Brasília (checagem de contas e limpeza)
+[triggers]
+crons = ["* * * * *", "0 11 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "impulse-social"
+database_id = "COLOQUE_AQUI_O_ID_DO_D1"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "impulse-social-media"
+
+[vars]
+GRAPH_VERSION = "v23.0"
+R2_BUCKET = "impulse-social-media"
+# Segredos (configure com `npx wrangler secret put NOME`):
+# ADMIN_SECRET, META_APP_ID, META_APP_SECRET, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+# TRELLO_KEY, TRELLO_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
