@@ -9,6 +9,7 @@ export interface Env {
   R2_BUCKET: string;
   ADMIN_SECRET: string;
   META_APP_ID: string;
+  META_CONFIG_ID?: string;
   META_APP_SECRET: string;
   R2_ACCOUNT_ID: string;
   R2_ACCESS_KEY_ID: string;
@@ -102,6 +103,8 @@ function safeEqual(a: string, b: string) {
 // ------------------------------------------------------------------- OAuth Meta
 
 async function metaStart(env: Env, url: URL) {
+  if (!env.META_APP_ID || !env.META_APP_SECRET)
+    return html("<h2>App da Meta ainda não configurado</h2><p>Cadastre META_APP_ID e META_APP_SECRET no despertador (passo 5 do guia).</p>", 500);
   // Link de uso único gerado pela plataforma (válido por 10 minutos), para a senha nunca aparecer no navegador.
   const [lts, lsig] = (url.searchParams.get("t") ?? "").split(".");
   if (!lts || !lsig || !safeEqual(lsig, await hmac(env.ADMIN_SECRET, `start:${lts}`)) || Date.now() - Number(lts) > 10 * 60 * 1000)
@@ -112,7 +115,9 @@ async function metaStart(env: Env, url: URL) {
   dialog.searchParams.set("client_id", env.META_APP_ID);
   dialog.searchParams.set("redirect_uri", `${url.origin}/oauth/meta/callback`);
   dialog.searchParams.set("state", state);
-  dialog.searchParams.set("scope", META_SCOPES);
+  // Apps do tipo Empresa usam "Login do Facebook para Empresas", que pede um config_id no lugar das permissões.
+  if (env.META_CONFIG_ID) dialog.searchParams.set("config_id", env.META_CONFIG_ID);
+  else dialog.searchParams.set("scope", META_SCOPES);
   return Response.redirect(dialog.toString(), 302);
 }
 
